@@ -261,11 +261,13 @@ async function act(fn, okMsg){
 let refreshing = false;
 async function refresh(){
   if (refreshing) return; refreshing = true;
+  const startTick = checkTick;
   try{
     const d = await call("load", {month:S.calMonth, finMonth:S.isOwner?S.finMonth:undefined});
     const map = {};
     d.managers.forEach(m => { map[m.id] = m; });
     Object.assign(S, {managers:map, att:d.att, changes:d.changes, supplies:d.supplies, purchases:d.purchases, finance:d.finance||null, rewards:d.rewards, events:d.events, checks:d.checks, evening:d.evening||{}, checklist:d.checklist, isOwner:d.isOwner, ownerPinSet:d.ownerPinSet, kakao:d.kakao, kakaoKey:d.kakaoKey, kakaoSecret:d.kakaoSecret, kakaoRedirect:d.kakaoRedirect, kakaoList:d.kakaoList||[], notifyEmails:d.notifyEmails||'', board:d.board||null, attFixes:d.attFixes||{}, loaded:true});
+    overlayChecks(startTick);
     if (S.ownerPin && !d.isOwner){ S.ownerPin=""; store.set("ownerPin",""); }
     if (S.isOwner) S.me = ownerMid();
     if (S.me && !S.managers[S.me]) { S.me=null; S.pin=""; store.set("me",""); store.set("pin",""); }
@@ -417,14 +419,29 @@ function checklistHtml(date, editable, withHeader){
   return h;
 }
 let checkChain = Promise.resolve();
+/* 저장 중이거나 방금 저장된 체크 — 그 사이 새로고침이 옛 데이터로 덮어써도 화면에서 풀리지 않게 유지 */
+const pendingChecks = new Map(); let checkTick = 0;
+function overlayChecks(startTick){
+  pendingChecks.forEach((pc,key)=>{
+    if (pc.doneAt!==null && pc.doneAt<=startTick){ pendingChecks.delete(key); return; }
+    const items = ((S.checks[pc.date] = S.checks[pc.date] || {items:{}}).items);
+    if (pc.on){ if (!items[pc.id]) items[pc.id] = {hm:pc.hm}; } else delete items[pc.id];
+  });
+}
 function toggleCheck(date, id, text, on){
   const items = ((S.checks[date] = S.checks[date] || {items:{}}).items);
   const prev = items[id];
-  items[id] = on ? {hm:seoul().hm} : undefined;
-  if (!on) delete items[id];
+  const key = date+"|"+id, hm = seoul().hm;
+  const pc = {date, id, on, hm, doneAt:null};
+  pendingChecks.set(key, pc);
+  if (on) items[id] = prev || {hm}; else delete items[id];
   render();
-  checkChain = checkChain.then(()=>call("toggleCheck",{date, itemId:id, text, on}).catch(e=>{
-    if (prev) items[id]=prev; else delete items[id];
+  checkChain = checkChain.then(()=>call("toggleCheck",{date, itemId:id, text, on}).then(()=>{
+    pc.doneAt = ++checkTick;
+  }).catch(e=>{
+    if (pendingChecks.get(key)===pc) pendingChecks.delete(key);
+    const it = ((S.checks[date] = S.checks[date] || {items:{}}).items);
+    if (prev) it[id]=prev; else delete it[id];
     toast(errMsg(e)); render();
   }));
 }
