@@ -24,7 +24,16 @@ async function q<T = Row[]>(p: PromiseLike<{ data: any; error: any }>): Promise<
   if (error) throw new Error(error.message);
   return data as T;
 }
-const all = (t: string) => q(db.from(t).select("*").order("rid"));
+/* 서버는 한 번에 1000줄까지만 돌려줌 → 1000줄씩 나눠서 끝까지 받기 */
+async function pages(make: () => any): Promise<Row[]> {
+  const out: Row[] = [];
+  for (let i = 0; ; i += 1000) {
+    const r = await q<Row[]>(make().range(i, i + 999));
+    out.push(...r);
+    if (r.length < 1000) return out;
+  }
+}
+const all = (t: string) => pages(() => db.from(t).select("*").order("rid"));
 const ins = (t: string, o: Row | Row[]) => q(db.from(t).insert(Array.isArray(o) ? o.map(S) : S(o)));
 const upd = (t: string, rid: number, o: Row) => q(db.from(t).update(S(o)).eq("rid", rid));
 const delRid = (t: string, rid: number) => q(db.from(t).delete().eq("rid", rid));
@@ -262,10 +271,10 @@ function finMonthRow(x: Row) {
 async function financeFor(month: string) {
   const prevM = shiftMonth(month, -1);
   const [tx, mr, pr] = await Promise.all([
-    q<Row[]>(db.from("finance_tx").select("*").gte("date", month + "-01").lt("date", shiftMonth(month, 1) + "-01").order("date").order("rid")),
+    pages(() => db.from("finance_tx").select("*").gte("date", month + "-01").lt("date", shiftMonth(month, 1) + "-01").order("date").order("rid")),
     q<Row[]>(db.from("finance_month").select("*")),
     // 지난달 카테고리별 지출 합계 (화면에서 지난달과 비교용)
-    q<Row[]>(db.from("finance_tx").select("category,kind,amount").gte("date", prevM + "-01").lt("date", month + "-01").in("kind", ["expense", "expenseRefund"])),
+    pages(() => db.from("finance_tx").select("category,kind,amount,rid").gte("date", prevM + "-01").lt("date", month + "-01").in("kind", ["expense", "expenseRefund"]).order("rid")),
   ]);
   const prevCats: Row = {};
   pr.forEach((x) => { const c = x.category || "기타"; prevCats[c] = (prevCats[c] || 0) + (x.kind === "expense" ? 1 : -1) * Number(x.amount); });
@@ -440,9 +449,9 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     const inRange = (d: string) => months.some((m) => String(d).startsWith(m));
     const [mgrs, attR, chkR, eveR, clR, supR, evR, chR, rwR, puR, finance, board, settings] = await Promise.all([
       c.managers(),
-      q<Row[]>(db.from("attendance").select("*").gte("date", minM)),
-      q<Row[]>(db.from("checks").select("*").gte("date", minM)),
-      q<Row[]>(db.from("evening").select("*").gte("date", minM)),
+      pages(() => db.from("attendance").select("*").gte("date", minM).order("rid")),
+      pages(() => db.from("checks").select("*").gte("date", minM).order("rid")),
+      pages(() => db.from("evening").select("*").gte("date", minM).order("rid")),
       all("checklist"), all("supplies"), all("events"), all("changes"),
       isOwner ? all("rewards") : Promise.resolve([]),
       isOwner ? all("purchases") : Promise.resolve([]),
@@ -452,7 +461,7 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     ]);
     let meOk = false;
     if (!isOwner && p.mid && p.pin) { const m = await c.mgr(p.mid); meOk = !!(m && m.pin && String(p.pin) === m.pin); }
-    const fixR = isOwner || meOk ? await q<Row[]>(db.from("att_fixes").select("*").gte("date", minM).order("rid")) : [];
+    const fixR = isOwner || meOk ? await pages(() => db.from("att_fixes").select("*").gte("date", minM).order("rid")) : [];
     const attFixes: Row = {};
     fixR.filter((f) => isOwner || f.mid === p.mid).forEach((f) => { attFixes[f.id] = { date: f.date, mid: f.mid, inHM: f.inHM, outHM: f.outHM, note: f.note, state: f.state, createdAt: f.createdAt }; });
     const managers = mgrs.map((m) => ({
