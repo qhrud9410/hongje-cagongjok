@@ -46,6 +46,12 @@ function now() {
   const g = (k: string) => parts.find((x) => x.type === k)!.value;
   return { date: `${g("year")}-${g("month")}-${g("day")}`, hm: `${g("hour")}:${g("minute")}`, ym: `${g("year")}-${g("month")}`, iso: d.toISOString(), ms: d.getTime() };
 }
+/* 체크리스트 기록은 최근 7일(오늘 포함)만 보관 */
+const CHECK_KEEP_DAYS = 7;
+function checkKeepFrom(n = now()) {
+  const [y, m, d] = n.date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - (CHECK_KEEP_DAYS - 1))).toISOString().slice(0, 10);
+}
 function shiftMonth(ym: string, n: number) {
   const [y, m] = ym.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
@@ -450,7 +456,7 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     const [mgrs, attR, chkR, eveR, clR, supR, evR, chR, rwR, puR, finance, board, settings] = await Promise.all([
       c.managers(),
       pages(() => db.from("attendance").select("*").gte("date", minM).order("rid")),
-      pages(() => db.from("checks").select("*").gte("date", minM).order("rid")),
+      pages(() => db.from("checks").select("*").gte("date", checkKeepFrom(n) > minM ? checkKeepFrom(n) : minM).order("rid")),
       pages(() => db.from("evening").select("*").gte("date", minM).order("rid")),
       all("checklist"), all("supplies"), all("events"), all("changes"),
       isOwner ? all("rewards") : Promise.resolve([]),
@@ -540,8 +546,10 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     const w = await who(c, p);
     const n = now();
     if (!w.owner && p.date !== n.date) fail("오늘 체크리스트만 바꿀 수 있어요.");
+    if (String(p.date) < checkKeepFrom(n)) fail("체크리스트는 최근 7일만 남겨요.");
     if (p.on) await q(db.from("checks").upsert(S({ date: p.date, itemId: p.itemId, text: p.text, hm: n.hm, at: n.iso, by: w.mid }), { onConflict: "date,itemId", ignoreDuplicates: true }));
     else await q(db.from("checks").delete().eq("date", p.date).eq("itemId", p.itemId));
+    try { await q(db.from("checks").delete().lt("date", checkKeepFrom(n))); } catch (e) { console.error("check cleanup", e); }
     return true;
   },
 
