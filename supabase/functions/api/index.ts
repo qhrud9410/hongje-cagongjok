@@ -531,7 +531,13 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     const n = now();
     const ex = await q<Row | null>(db.from("attendance").select("*").eq("key", n.date + "__" + mid).maybeSingle());
     if (!ex || !ex.inHM) fail("오늘 출근 기록이 없어요.");
-    await upd("attendance", ex!.rid, { outHM: n.hm, outAt: n.iso, memo: p.memo || "" });
+    const memo = String(p.memo || "").trim().slice(0, 1000);
+    await upd("attendance", ex!.rid, { outHM: n.hm, outAt: n.iso, memo });
+    // 매니저가 남긴 메모는 점주 카톡(+메일)으로 바로 알림. 같은 메모를 다시 저장하면 또 보내지 않는다.
+    if (memo && !w.owner && memo !== String(ex!.memo || "").trim()) {
+      const name = ((await c.mgr(mid)) || { name: "" }).name;
+      background(notifyOwner(c, `[카공족 홍제] 퇴근 메모 · ${name}\n${dayLabel(n.date)} ${n.hm} 퇴근\n${memo}`, `[카공족 홍제] 퇴근 메모 · ${name}`));
+    }
     return { outHM: n.hm };
   },
 
