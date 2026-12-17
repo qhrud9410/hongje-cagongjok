@@ -604,7 +604,11 @@ const ACTIONS: Record<string, (c: Ctx, p: Row) => Promise<any>> = {
     const photo = p.photo ? await savePhoto(p.photo) : "";
     const id = uid("p");
     await ins("posts", { id, kind, mid: w.mid, name: m.name, text, photo, at: n.iso, status: kind === "issue" ? "open" : "", pinned: kind === "notice" ? "Y" : "" });
-    if (kind === "issue" && !w.owner) background(notifyOwner(c, `[카공족 홍제] 새 이슈 · ${m.name}\n${text.slice(0, 300)}${photo ? "\n(사진 첨부)" : ""}`, `[카공족 홍제] 새 이슈 · ${m.name}`));
+    // 매니저가 올린 글은 종류와 상관없이 점주 카톡(+메일)으로 바로 알림
+    if (!w.owner) {
+      const label = kind === "issue" ? "새 이슈" : "새 글";
+      background(notifyOwner(c, `[카공족 홍제] ${label} · ${m.name}\n${text.slice(0, 300)}${photo ? "\n(사진 첨부)" : ""}`, `[카공족 홍제] ${label} · ${m.name}`));
+    }
     return { id };
   },
   async postStatus(c, p) {
